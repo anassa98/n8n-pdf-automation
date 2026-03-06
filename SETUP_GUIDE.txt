@@ -1,0 +1,309 @@
+================================================================================
+  PDF PIXAR/DISNEY TRANSFORMATION - n8n AUTOMATION
+  Complete Setup & Configuration Guide
+================================================================================
+
+TABLE OF CONTENTS
+-----------------
+1. Architecture Overview
+2. Prerequisites
+3. Google Cloud Setup (Drive API + Service Account)
+4. OpenAI API Setup
+5. Python Environment Setup
+6. n8n Installation & Configuration
+7. Workflow Import & Configuration
+8. Excel File Format
+9. Testing
+10. Troubleshooting
+
+================================================================================
+1. ARCHITECTURE OVERVIEW
+================================================================================
+
+The automation flow:
+
+  [Schedule Trigger]
+        |
+  [Download Excel from Google Drive]
+        |
+  [Parse Excel -> JSON rows]
+        |
+  [Filter: date column == today]
+        |
+  [Extract: pdf_name, pdf_title, etc.]
+        |
+  [Search PDF by name in Drive folder "ABC"]
+        |
+  [Download the PDF]
+        |
+  [Execute Python Script]
+        |   - Extract PDF pages -> page-X.png
+        |   - For each page:
+        |       - Send to GPT-4o Vision (describe image)
+        |       - Send description to DALL-E 3 (Pixar transformation)
+        |       - If fails: pause 15 min, retry
+        |   - Upload all results to Drive
+        |
+  [Check Result -> Success/Failure Notification]
+
+
+================================================================================
+2. PREREQUISITES
+================================================================================
+
+- n8n instance (self-hosted or cloud) - v1.20+ recommended
+- Google Cloud account with Drive API enabled
+- OpenAI API account with GPT-4o and DALL-E 3 access
+- Python 3.10+ on the n8n server
+- poppler-utils (for pdf2image)
+- Server with enough disk space for temporary PDF/PNG storage
+
+
+================================================================================
+3. GOOGLE CLOUD SETUP
+================================================================================
+
+A) Create a Google Cloud Project:
+   1. Go to https://console.cloud.google.com
+   2. Create a new project (e.g., "pdf-pixar-automation")
+   3. Enable the "Google Drive API" from APIs & Services
+
+B) Create a Service Account (for Python script):
+   1. Go to IAM & Admin -> Service Accounts
+   2. Click "Create Service Account"
+   3. Name: "pdf-automation-service"
+   4. Grant role: (none needed at project level)
+   5. Click "Create Key" -> JSON
+   6. Save the JSON file as: /home/user/n8n-pdf-automation/credentials.json
+   7. IMPORTANT: Share your Google Drive folders with the service account email
+      (e.g., pdf-automation-service@project-id.iam.gserviceaccount.com)
+
+C) Create OAuth2 Credentials (for n8n Google Drive nodes):
+   1. Go to APIs & Services -> Credentials
+   2. Create OAuth 2.0 Client ID (type: Web Application)
+   3. Add authorized redirect URI: https://your-n8n-domain/rest/oauth2-credential/callback
+   4. Note the Client ID and Client Secret
+
+D) Prepare Google Drive Structure:
+   - Create folder "ABC" (this holds your PDF files)
+   - Create folder "Output" (or similar, for transformed images)
+   - Note down the folder IDs from the URL:
+     https://drive.google.com/drive/folders/FOLDER_ID_HERE
+   - Share BOTH folders with the service account email
+
+
+================================================================================
+4. OPENAI API SETUP
+================================================================================
+
+1. Go to https://platform.openai.com/api-keys
+2. Create a new API key
+3. Set the environment variable on the n8n server:
+
+   export OPENAI_API_KEY="sk-your-key-here"
+
+   Or add to /etc/environment or your shell profile for persistence.
+
+4. Ensure your account has access to:
+   - GPT-4o (for vision/image analysis)
+   - DALL-E 3 (for image generation)
+
+5. Check your usage limits and billing:
+   - DALL-E 3 HD: ~$0.080 per image
+   - GPT-4o vision: ~$0.01 per image analysis
+   - Budget estimate: ~$0.09 per page transformed
+
+
+================================================================================
+5. PYTHON ENVIRONMENT SETUP
+================================================================================
+
+Run these commands on the server where n8n is installed:
+
+   # Install system dependency (Debian/Ubuntu)
+   sudo apt-get update
+   sudo apt-get install -y poppler-utils python3 python3-pip python3-venv
+
+   # Create virtual environment
+   cd /home/user/n8n-pdf-automation
+   python3 -m venv venv
+   source venv/bin/activate
+
+   # Install Python dependencies
+   pip install -r requirements.txt
+
+   # Verify installation
+   python3 transform_pdf.py --help
+
+IMPORTANT: Update the n8n Execute Command node to use the venv Python:
+   /home/user/n8n-pdf-automation/venv/bin/python3 /home/user/n8n-pdf-automation/transform_pdf.py ...
+
+
+================================================================================
+6. N8N INSTALLATION & CONFIGURATION
+================================================================================
+
+A) Install n8n (if not already installed):
+
+   # Via npm
+   npm install n8n -g
+
+   # Or via Docker
+   docker run -it --rm \
+     --name n8n \
+     -p 5678:5678 \
+     -v n8n_data:/home/node/.n8n \
+     -v /home/user/n8n-pdf-automation:/home/user/n8n-pdf-automation \
+     -e OPENAI_API_KEY="sk-your-key-here" \
+     n8nio/n8n
+
+B) Configure Google Drive credentials in n8n:
+   1. Open n8n (http://localhost:5678)
+   2. Go to Settings -> Credentials
+   3. Add new credential: "Google Drive OAuth2 API"
+   4. Enter Client ID and Client Secret from step 3C
+   5. Click "Connect" and authorize with your Google account
+   6. Note the credential ID
+
+C) n8n Environment Variables (add to .env or docker env):
+   EXECUTIONS_TIMEOUT=86400           # 24h for long-running scripts
+   EXECUTIONS_TIMEOUT_MAX=86400
+   N8N_DEFAULT_BINARY_DATA_MODE=filesystem
+   OPENAI_API_KEY=sk-your-key-here
+
+
+================================================================================
+7. WORKFLOW IMPORT & CONFIGURATION
+================================================================================
+
+A) Import the workflow:
+   1. Open n8n
+   2. Click "..." menu -> Import from file
+   3. Select: /home/user/n8n-pdf-automation/workflow.json
+
+B) Update these placeholders in the workflow nodes:
+
+   NODE: "Download Excel from Drive"
+   - Replace excel_file_id with your actual Google Sheet/Excel file ID
+   - Update the Google Drive credential reference
+
+   NODE: "Filter Rows by Today's Date"
+   - Adjust $json.date to match your actual date column name
+   - Adjust date format if your Excel uses a different format
+     e.g., if Excel has "03/05/2026", change $now.format('yyyy-MM-dd')
+     to $now.format('MM/dd/yyyy')
+
+   NODE: "Extract PDF Info"
+   - Update $json['Name of the pdf'] to match your actual column name
+   - Update $json['Title of the pdf'] to match your actual column name
+   - Add any additional columns you need
+
+   NODE: "Search PDF in Drive Folder ABC"
+   - Replace REPLACE_WITH_ABC_FOLDER_ID with your "ABC" folder's Drive ID
+   - Update credential reference
+
+   NODE: "Download PDF File"
+   - Update credential reference
+
+   NODE: "Save PDF to Processing Folder"
+   - Replace REPLACE_WITH_PROCESSING_FOLDER_ID
+   - Update credential reference
+
+   NODE: "Execute Python Transformation"
+   - Update the command path to use your venv Python:
+     /home/user/n8n-pdf-automation/venv/bin/python3 /home/user/n8n-pdf-automation/transform_pdf.py \
+       --pdf-name "{{ $json.pdf_name }}" \
+       --drive-folder-id "YOUR_OUTPUT_FOLDER_ID" \
+       --credentials-path "/home/user/n8n-pdf-automation/credentials.json" \
+       --source-folder-id "YOUR_ABC_FOLDER_ID"
+
+   NODE: "Success/Failure Notification"
+   - Replace NoOp nodes with your desired notification method:
+     - Email (SMTP node)
+     - Slack (Slack node)
+     - Telegram (Telegram node)
+     - etc.
+
+
+================================================================================
+8. EXCEL FILE FORMAT
+================================================================================
+
+Your Excel/Google Sheet should have these columns (minimum):
+
+   | date       | Name of the pdf  | Title of the pdf      | ... |
+   |------------|------------------|-----------------------|-----|
+   | 2026-03-05 | brochure.pdf     | Spring Brochure 2026  | ... |
+   | 2026-03-06 | catalog.pdf      | Product Catalog       | ... |
+   | 2026-03-07 | flyer.pdf        | Event Flyer           | ... |
+
+IMPORTANT NOTES:
+- The "date" column MUST be in a consistent format (recommend yyyy-MM-dd)
+- The "Name of the pdf" must EXACTLY match the filename in the Drive "ABC" folder
+  (including the .pdf extension)
+- You can add any additional columns; they will all be captured in all_row_data
+
+
+================================================================================
+9. TESTING
+================================================================================
+
+A) Test the Python script standalone:
+
+   cd /home/user/n8n-pdf-automation
+   source venv/bin/activate
+   export OPENAI_API_KEY="sk-your-key-here"
+
+   # Test with a local PDF
+   python3 transform_pdf.py \
+     --pdf-name "test.pdf" \
+     --drive-folder-id "YOUR_OUTPUT_FOLDER_ID" \
+     --credentials-path "./credentials.json" \
+     --local-pdf "/path/to/test.pdf"
+
+B) Test n8n workflow manually:
+   1. Open the workflow in n8n
+   2. Click "Execute Workflow" (manual trigger)
+   3. Check each node's output for errors
+   4. Verify files appear in the Drive output folder
+
+C) Test individual nodes:
+   - Click on any node and hit "Execute Node" to test it in isolation
+
+
+================================================================================
+10. TROUBLESHOOTING
+================================================================================
+
+PROBLEM: "No module named 'pdf2image'"
+SOLUTION: Ensure n8n Execute Command uses the venv Python path
+
+PROBLEM: "poppler not found"
+SOLUTION: sudo apt-get install poppler-utils
+
+PROBLEM: "Google Drive permission denied"
+SOLUTION: Share Drive folders with the service account email address
+
+PROBLEM: "DALL-E content policy violation"
+SOLUTION: The 15-min retry handles this. If persistent, the image may
+          contain content that DALL-E refuses to process. Check logs.
+
+PROBLEM: "Rate limit exceeded" from OpenAI
+SOLUTION: The 15-min pause handles rate limits. For heavy usage,
+          increase RETRY_PAUSE_SECONDS in the Python script.
+
+PROBLEM: "Timeout" on the Execute Command node
+SOLUTION: Increase the timeout in the node settings. For a 50-page PDF
+          this could take hours due to API call times and retries.
+
+PROBLEM: Date filter not matching any rows
+SOLUTION: Check that your Excel date format matches the format in the
+          Filter node. Print $json.date and $now.format() to compare.
+
+PROBLEM: PDF not found in ABC folder
+SOLUTION: Ensure the file name in Excel EXACTLY matches the Drive filename
+          (case-sensitive, including .pdf extension).
+
+================================================================================
+  END OF SETUP GUIDE
+================================================================================

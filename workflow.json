@@ -1,0 +1,327 @@
+{
+  "name": "PDF Pixar Transformation Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Daily Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "notes": "Runs daily at 8:00 AM. Adjust triggerAtHour as needed."
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "={{ $json.excel_file_id }}"
+        },
+        "options": {
+          "googleFileConversion": {
+            "conversion": {
+              "doConvert": true,
+              "fileFormat": "xlsx"
+            }
+          }
+        }
+      },
+      "id": "google-drive-download-excel",
+      "name": "Download Excel from Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [220, 0],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Drive OAuth2"
+        }
+      },
+      "notes": "Downloads the Excel/Google Sheet file from Drive. Replace excel_file_id with your actual file ID."
+    },
+    {
+      "parameters": {
+        "operation": "fromFile",
+        "fileFormat": "xlsx",
+        "options": {}
+      },
+      "id": "spreadsheet-read",
+      "name": "Read Excel Spreadsheet",
+      "type": "n8n-nodes-base.spreadsheetFile",
+      "typeVersion": 2,
+      "position": [440, 0],
+      "notes": "Parses the downloaded Excel file into JSON rows."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "filter-by-today-date",
+              "leftValue": "={{ $json.date }}",
+              "rightValue": "={{ $now.format('yyyy-MM-dd') }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "filter-today",
+      "name": "Filter Rows by Today's Date",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [660, 0],
+      "notes": "Filters rows where the 'date' column matches today's date. IMPORTANT: Adjust $json.date to match your actual column name, and ensure the date format in your Excel matches yyyy-MM-dd, or adjust the $now.format() accordingly."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-pdf-name",
+              "name": "pdf_name",
+              "value": "={{ $json['Name of the pdf'] }}",
+              "type": "string"
+            },
+            {
+              "id": "set-pdf-title",
+              "name": "pdf_title",
+              "value": "={{ $json['Title of the pdf'] }}",
+              "type": "string"
+            },
+            {
+              "id": "set-all-columns",
+              "name": "all_row_data",
+              "value": "={{ JSON.stringify($json) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-fields",
+      "name": "Extract PDF Info",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [880, 0],
+      "notes": "Extracts the PDF name, title, and all other column data. Adjust field names to match your actual Excel column headers."
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "folderId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "REPLACE_WITH_ABC_FOLDER_ID"
+        },
+        "queryString": "={{ $json.pdf_name }}",
+        "returnAll": false,
+        "limit": 1,
+        "options": {
+          "fields": ["id", "name", "mimeType"]
+        }
+      },
+      "id": "search-pdf-in-drive",
+      "name": "Search PDF in Drive Folder ABC",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [1100, 0],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Drive OAuth2"
+        }
+      },
+      "notes": "Searches for the PDF file by name in the 'ABC' folder. Replace REPLACE_WITH_ABC_FOLDER_ID with your actual Google Drive folder ID."
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.id }}"
+        },
+        "options": {}
+      },
+      "id": "download-pdf",
+      "name": "Download PDF File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [1320, 0],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Drive OAuth2"
+        }
+      },
+      "notes": "Downloads the actual PDF file from Google Drive."
+    },
+    {
+      "parameters": {
+        "operation": "upload",
+        "name": "={{ $json.pdf_name }}",
+        "folderId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_PROCESSING_FOLDER_ID"
+        },
+        "options": {}
+      },
+      "id": "upload-pdf-to-processing",
+      "name": "Save PDF to Processing Folder",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [1540, 0],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Drive OAuth2"
+        }
+      },
+      "notes": "Uploads the PDF to a processing folder accessible by the Python script."
+    },
+    {
+      "parameters": {
+        "command": "python3 /home/user/n8n-pdf-automation/transform_pdf.py --pdf-name \"{{ $json.pdf_name }}\" --drive-folder-id \"REPLACE_WITH_OUTPUT_FOLDER_ID\" --credentials-path \"/home/user/n8n-pdf-automation/credentials.json\"",
+        "options": {
+          "timeout": 86400000
+        }
+      },
+      "id": "execute-python",
+      "name": "Execute Python Transformation",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [1760, 0],
+      "notes": "Executes the Python script that: 1) Extracts PDF pages to PNG, 2) Sends each to ChatGPT for Pixar-style transformation, 3) Uploads results to Drive. Timeout set to 24h for large PDFs. Replace REPLACE_WITH_OUTPUT_FOLDER_ID."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "conditions": [
+            {
+              "id": "check-success",
+              "leftValue": "={{ $json.exitCode }}",
+              "rightValue": "0",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "check-result",
+      "name": "Check Script Result",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1980, 0],
+      "notes": "Checks if the Python script completed successfully (exit code 0)."
+    },
+    {
+      "parameters": {
+        "message": "PDF Pixar Transformation completed successfully!\n\nPDF: {{ $('Extract PDF Info').item.json.pdf_name }}\nTitle: {{ $('Extract PDF Info').item.json.pdf_title }}\n\nOutput: {{ $json.stdout }}",
+        "options": {}
+      },
+      "id": "success-notification",
+      "name": "Success Notification",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2200, -100],
+      "notes": "Replace with your preferred notification node (Email, Slack, etc.)"
+    },
+    {
+      "parameters": {
+        "message": "PDF Pixar Transformation FAILED!\n\nPDF: {{ $('Extract PDF Info').item.json.pdf_name }}\nError: {{ $json.stderr }}",
+        "options": {}
+      },
+      "id": "failure-notification",
+      "name": "Failure Notification",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [2200, 100],
+      "notes": "Replace with your preferred notification node (Email, Slack, etc.)"
+    }
+  ],
+  "connections": {
+    "Daily Schedule Trigger": {
+      "main": [
+        [{ "node": "Download Excel from Drive", "type": "main", "index": 0 }]
+      ]
+    },
+    "Download Excel from Drive": {
+      "main": [
+        [{ "node": "Read Excel Spreadsheet", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Excel Spreadsheet": {
+      "main": [
+        [{ "node": "Filter Rows by Today's Date", "type": "main", "index": 0 }]
+      ]
+    },
+    "Filter Rows by Today's Date": {
+      "main": [
+        [{ "node": "Extract PDF Info", "type": "main", "index": 0 }]
+      ]
+    },
+    "Extract PDF Info": {
+      "main": [
+        [{ "node": "Search PDF in Drive Folder ABC", "type": "main", "index": 0 }]
+      ]
+    },
+    "Search PDF in Drive Folder ABC": {
+      "main": [
+        [{ "node": "Download PDF File", "type": "main", "index": 0 }]
+      ]
+    },
+    "Download PDF File": {
+      "main": [
+        [{ "node": "Save PDF to Processing Folder", "type": "main", "index": 0 }]
+      ]
+    },
+    "Save PDF to Processing Folder": {
+      "main": [
+        [{ "node": "Execute Python Transformation", "type": "main", "index": 0 }]
+      ]
+    },
+    "Execute Python Transformation": {
+      "main": [
+        [{ "node": "Check Script Result", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check Script Result": {
+      "main": [
+        [{ "node": "Success Notification", "type": "main", "index": 0 }],
+        [{ "node": "Failure Notification", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "tags": [
+    { "name": "pdf-automation" },
+    { "name": "pixar-transform" }
+  ]
+}
